@@ -1,0 +1,1190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Weather Station · Thrissur</title>
+
+<!-- Supabase JS (realtime built in) -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<!-- Chart.js date adapter (no moment needed) -->
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+<!-- Google Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+
+<style>
+/* ── Reset & variables ─────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:        #0c0e12;
+  --bg2:       #13161d;
+  --bg3:       #1a1e28;
+  --border:    #252a38;
+  --accent:    #4fffb0;       /* teal-green: temperature/life */
+  --accent2:   #4fa8ff;       /* blue: pressure */
+  --warn:      #ffb84f;       /* amber: live mode */
+  --danger:    #ff5f5f;
+  --text:      #e8ecf4;
+  --muted:     #5a6278;
+  --mono:      'Space Mono', monospace;
+  --sans:      'DM Sans', sans-serif;
+  --radius:    8px;
+  --transition: 200ms ease;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.6;
+  min-height: 100vh;
+}
+
+/* ── Grid noise overlay ────────────────────────────────────────────── */
+body::before {
+  content: '';
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-image:
+    linear-gradient(rgba(255,255,255,.015) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.015) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* ── Layout ────────────────────────────────────────────────────────── */
+.container {
+  position: relative; z-index: 1;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px 20px 60px;
+}
+
+/* ── Header ────────────────────────────────────────────────────────── */
+header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 32px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand h1 {
+  font-family: var(--mono);
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.brand p {
+  font-size: .8rem;
+  color: var(--muted);
+  margin-top: 2px;
+  font-family: var(--mono);
+}
+
+.header-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+#clock {
+  font-family: var(--mono);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--text);
+}
+
+#clock-date {
+  font-family: var(--mono);
+  font-size: .75rem;
+  color: var(--muted);
+  text-align: right;
+}
+
+/* ── Status bar ────────────────────────────────────────────────────── */
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.status-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: .72rem;
+  letter-spacing: .06em;
+  color: var(--muted);
+}
+
+.dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+.dot.green  { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.dot.amber  { background: var(--warn);   box-shadow: 0 0 6px var(--warn); }
+.dot.red    { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+.dot.pulse  { animation: pulse 1.5s ease-in-out infinite; }
+
+@keyframes pulse {
+  0%,100% { opacity: 1; }
+  50%      { opacity: .35; }
+}
+
+/* ── Cards grid ────────────────────────────────────────────────────── */
+.gauge-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 24px;
+  transition: border-color var(--transition);
+}
+
+.card:hover { border-color: #333a50; }
+
+.card-label {
+  font-family: var(--mono);
+  font-size: .68rem;
+  letter-spacing: .12em;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.card-value {
+  font-family: var(--mono);
+  font-size: 2.4rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  transition: color .3s;
+}
+
+.card-value.temp  { color: var(--accent); }
+.card-value.pres  { color: var(--accent2); }
+.card-value.hum   { color: #b08aff; }
+
+.card-unit {
+  font-family: var(--mono);
+  font-size: .85rem;
+  color: var(--muted);
+  margin-left: 4px;
+}
+
+.card-sub {
+  margin-top: 8px;
+  font-size: .78rem;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+/* Arc gauge SVG */
+.arc-wrap { margin-bottom: 8px; }
+.arc-track { stroke: var(--border); }
+.arc-fill  { transition: stroke-dashoffset .8s cubic-bezier(.4,0,.2,1); }
+
+/* ── Section headers ───────────────────────────────────────────────── */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 32px 0 16px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.section-title {
+  font-family: var(--mono);
+  font-size: .75rem;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ── Range buttons ─────────────────────────────────────────────────── */
+.range-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.range-btn {
+  font-family: var(--mono);
+  font-size: .7rem;
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all var(--transition);
+  letter-spacing: .05em;
+}
+
+.range-btn:hover        { border-color: var(--accent); color: var(--accent); }
+.range-btn.active       { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 700; }
+
+/* ── Chart container ───────────────────────────────────────────────── */
+.chart-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  margin-bottom: 16px;
+}
+
+.chart-wrap { position: relative; height: 220px; }
+
+/* ── Stats grid ────────────────────────────────────────────────────── */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.stat-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 18px;
+}
+
+.stat-label {
+  font-family: var(--mono);
+  font-size: .65rem;
+  letter-spacing: .12em;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+.stat-value {
+  font-family: var(--mono);
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* ── Live toggle button ────────────────────────────────────────────── */
+.live-btn {
+  font-family: var(--mono);
+  font-size: .72rem;
+  letter-spacing: .08em;
+  padding: 6px 16px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all var(--transition);
+  text-transform: uppercase;
+}
+
+.live-btn:hover         { border-color: var(--warn); color: var(--warn); }
+.live-btn.active        { background: var(--warn); color: var(--bg); border-color: var(--warn); font-weight: 700; }
+
+/* ── History table ─────────────────────────────────────────────────── */
+.table-wrap {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.export-btn {
+  font-family: var(--mono);
+  font-size: .68rem;
+  letter-spacing: .06em;
+  padding: 5px 14px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.export-btn:hover { border-color: var(--accent2); color: var(--accent2); }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: .78rem;
+}
+
+thead th {
+  text-align: left;
+  padding: 10px 18px;
+  font-size: .65rem;
+  letter-spacing: .1em;
+  color: var(--muted);
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border);
+  font-weight: 400;
+}
+
+tbody tr {
+  border-bottom: 1px solid var(--border);
+  transition: background var(--transition);
+}
+
+tbody tr:last-child { border-bottom: none; }
+tbody tr:hover { background: var(--bg3); }
+
+tbody td {
+  padding: 9px 18px;
+  color: var(--text);
+}
+
+.td-temp { color: var(--accent); }
+.td-pres { color: var(--accent2); }
+.td-null { color: var(--muted); font-style: italic; }
+
+.table-scroll { max-height: 340px; overflow-y: auto; }
+.table-scroll::-webkit-scrollbar { width: 4px; }
+.table-scroll::-webkit-scrollbar-track { background: var(--bg2); }
+.table-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+/* ── Prediction panel ──────────────────────────────────────────────── */
+.pred-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+@media (max-width: 600px) { .pred-grid { grid-template-columns: 1fr; } }
+
+.pred-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 22px;
+}
+
+.pred-title {
+  font-family: var(--mono);
+  font-size: .68rem;
+  letter-spacing: .12em;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 12px;
+}
+
+.pred-value {
+  font-family: var(--mono);
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.pred-sub {
+  font-size: .8rem;
+  color: var(--muted);
+}
+
+.rain-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  margin-top: 10px;
+  overflow: hidden;
+}
+
+.rain-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent2);
+  transition: width .8s ease;
+}
+
+/* ── Footer ────────────────────────────────────────────────────────── */
+footer {
+  text-align: center;
+  font-family: var(--mono);
+  font-size: .68rem;
+  color: var(--muted);
+  margin-top: 48px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+
+/* ── Fade-in ────────────────────────────────────────────────────────── */
+.fade-in {
+  opacity: 0;
+  transform: translateY(8px);
+  animation: fadeIn .5s ease forwards;
+}
+@keyframes fadeIn { to { opacity:1; transform:none; } }
+.delay-1 { animation-delay:.1s; }
+.delay-2 { animation-delay:.2s; }
+.delay-3 { animation-delay:.3s; }
+
+/* ── Responsive ─────────────────────────────────────────────────────── */
+@media (max-width: 500px) {
+  .card-value { font-size: 1.9rem; }
+  header { flex-direction: column; }
+  .header-right { align-items: flex-start; }
+  #clock { font-size: 1.1rem; }
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+  <!-- Header -->
+  <header class="fade-in">
+    <div class="brand">
+      <h1>Weather Station</h1>
+      <p>ESP32 · BMP280 · Thrissur, Kerala</p>
+      <div class="status-bar" style="margin-top:10px;">
+        <span class="status-dot">
+          <span class="dot" id="ws-dot"></span>
+          <span id="ws-label">Connecting…</span>
+        </span>
+        <span class="status-dot">
+          <span class="dot" id="poll-dot"></span>
+          <span id="poll-label">Polling</span>
+        </span>
+        <span class="status-dot" id="last-seen-wrap" style="display:none">
+          <span id="last-seen"></span>
+        </span>
+      </div>
+    </div>
+    <div class="header-right">
+      <div id="clock">--:--:--</div>
+      <div id="clock-date">-- --- ----</div>
+      <button class="live-btn" id="live-btn" onclick="toggleLive()">Live Mode</button>
+    </div>
+  </header>
+
+  <!-- Gauges -->
+  <div class="gauge-grid fade-in delay-1">
+
+    <div class="card">
+      <div class="card-label">Temperature</div>
+      <div class="arc-wrap">
+        <svg viewBox="0 0 120 70" width="120" height="70">
+          <path class="arc-track" d="M10,65 A55,55 0 0,1 110,65" fill="none" stroke-width="8" stroke-linecap="round"/>
+          <path class="arc-fill" id="arc-temp" d="M10,65 A55,55 0 0,1 110,65" fill="none"
+                stroke="var(--accent)" stroke-width="8" stroke-linecap="round"
+                stroke-dasharray="172" stroke-dashoffset="172"/>
+        </svg>
+      </div>
+      <div class="card-value temp" id="val-temp">--.-<span class="card-unit">°C</span></div>
+      <div class="card-sub" id="sub-temp">—</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">Pressure</div>
+      <div class="arc-wrap">
+        <svg viewBox="0 0 120 70" width="120" height="70">
+          <path class="arc-track" d="M10,65 A55,55 0 0,1 110,65" fill="none" stroke-width="8" stroke-linecap="round"/>
+          <path class="arc-fill" id="arc-pres" d="M10,65 A55,55 0 0,1 110,65" fill="none"
+                stroke="var(--accent2)" stroke-width="8" stroke-linecap="round"
+                stroke-dasharray="172" stroke-dashoffset="172"/>
+        </svg>
+      </div>
+      <div class="card-value pres" id="val-pres">----.-<span class="card-unit">hPa</span></div>
+      <div class="card-sub" id="sub-pres">—</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">Humidity</div>
+      <div class="card-value hum" id="val-hum" style="font-size:1.3rem;padding-top:22px">
+        AHT10 not connected
+      </div>
+      <div class="card-sub">Planned sensor</div>
+    </div>
+
+    <div class="card">
+      <div class="card-label">Device</div>
+      <div class="card-value" style="font-size:1rem;padding-top:8px;color:var(--muted)" id="val-device">esp32-home</div>
+      <div class="card-sub" id="sub-device">Last read: —</div>
+    </div>
+
+  </div>
+
+  <!-- Charts -->
+  <div class="section-head fade-in delay-2">
+    <span class="section-title">History</span>
+    <div class="range-btns" id="range-btns">
+      <button class="range-btn active" data-range="24h" onclick="setRange('24h',this)">24h</button>
+      <button class="range-btn" data-range="7d"  onclick="setRange('7d',this)">7d</button>
+      <button class="range-btn" data-range="1m"  onclick="setRange('1m',this)">1m</button>
+      <button class="range-btn" data-range="3m"  onclick="setRange('3m',this)">3m</button>
+      <button class="range-btn" data-range="6m"  onclick="setRange('6m',this)">6m</button>
+    </div>
+  </div>
+
+  <div class="chart-card fade-in delay-2">
+    <div style="font-family:var(--mono);font-size:.68rem;color:var(--muted);margin-bottom:12px;letter-spacing:.1em;">TEMPERATURE (°C)</div>
+    <div class="chart-wrap"><canvas id="chart-temp"></canvas></div>
+  </div>
+
+  <div class="chart-card fade-in delay-2">
+    <div style="font-family:var(--mono);font-size:.68rem;color:var(--muted);margin-bottom:12px;letter-spacing:.1em;">PRESSURE (hPa)</div>
+    <div class="chart-wrap"><canvas id="chart-pres"></canvas></div>
+  </div>
+
+  <!-- Stats -->
+  <div class="section-head fade-in delay-2">
+    <span class="section-title">Statistics · <span id="stats-range-label">Last 24h</span></span>
+  </div>
+
+  <div class="stats-grid fade-in delay-2">
+    <div class="stat-card">
+      <div class="stat-label">Avg Temp</div>
+      <div class="stat-value" id="stat-avg-temp">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Min Temp</div>
+      <div class="stat-value" id="stat-min-temp">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Max Temp</div>
+      <div class="stat-value" id="stat-max-temp">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Avg Pressure</div>
+      <div class="stat-value" id="stat-avg-pres">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Min Pressure</div>
+      <div class="stat-value" id="stat-min-pres">--</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Max Pressure</div>
+      <div class="stat-value" id="stat-max-pres">--</div>
+    </div>
+  </div>
+
+  <!-- AI Predictions -->
+  <div class="section-head fade-in delay-3">
+    <span class="section-title">AI Forecast</span>
+    <span style="font-family:var(--mono);font-size:.65rem;color:var(--muted)" id="pred-model">Diurnal regression</span>
+  </div>
+
+  <div class="pred-grid fade-in delay-3">
+    <div class="pred-card">
+      <div class="pred-title">Rain Probability</div>
+      <div class="pred-value" id="pred-rain-pct" style="color:var(--accent2)">--%</div>
+      <div class="pred-sub" id="pred-rain-label">Waiting for data…</div>
+      <div class="rain-bar"><div class="rain-fill" id="rain-fill" style="width:0%"></div></div>
+    </div>
+    <div class="pred-card">
+      <div class="pred-title">Comfort Index</div>
+      <div class="pred-value" id="pred-comfort" style="color:var(--accent)">--</div>
+      <div class="pred-sub" id="pred-comfort-label">—</div>
+    </div>
+    <div class="pred-card" style="grid-column:1/-1">
+      <div class="pred-title">24h Temperature Forecast</div>
+      <div class="chart-wrap" style="height:160px"><canvas id="chart-forecast"></canvas></div>
+    </div>
+  </div>
+
+  <!-- History table -->
+  <div class="section-head fade-in delay-3">
+    <span class="section-title">Reading Log</span>
+    <button class="export-btn" onclick="exportCSV()">Export CSV</button>
+  </div>
+
+  <div class="table-wrap fade-in delay-3">
+    <div class="table-toolbar">
+      <span style="font-family:var(--mono);font-size:.7rem;color:var(--muted)" id="table-count">Loading…</span>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Time (IST)</th>
+            <th>Temp (°C)</th>
+            <th>Pressure (hPa)</th>
+            <th>Humidity (%)</th>
+          </tr>
+        </thead>
+        <tbody id="table-body">
+          <tr><td colspan="4" style="padding:20px 18px;color:var(--muted);font-family:var(--mono);font-size:.78rem;">Loading readings…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <footer class="fade-in delay-3">
+    ESP32-Home · BMP280 · Supabase · Thrissur, Kerala, India<br>
+    <span id="footer-note" style="color:#333">Dashboard v2 · Single-file · Zero build step</span>
+  </footer>
+
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════
+// CONFIG — update these two values
+// ═══════════════════════════════════════════════════════════════════
+const SUPABASE_URL  = 'https://mwkjbpkrqdvzxgeuuhas.supabase.co';
+const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im13a2picGtycWR2enhnZXV1aGFzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc1MDk5MzEsImV4cCI6MjA5MzA4NTkzMX0.x4F0jwKo0cKjqT6_vlkTsdaetMl-qwXcaZH9ma947-I';  // <-- fill in same as config.h
+const DEVICE_ID     = 'esp32-home';
+
+// ═══════════════════════════════════════════════════════════════════
+// IST TIME HELPERS
+// Uses Intl.DateTimeFormat — correct on every server & browser
+// No manual offset math, no UTC+5.5 bugs
+// ═══════════════════════════════════════════════════════════════════
+const IST = 'Asia/Kolkata';
+const istFmt = new Intl.DateTimeFormat('en-IN', {
+  timeZone: IST, hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:true
+});
+const istDateFmt = new Intl.DateTimeFormat('en-IN', {
+  timeZone: IST, day:'2-digit', month:'short', year:'numeric'
+});
+const istChartFmt24 = new Intl.DateTimeFormat('en-IN', {
+  timeZone: IST, hour:'2-digit', minute:'2-digit', hour12:false
+});
+const istChartFmtDay = new Intl.DateTimeFormat('en-IN', {
+  timeZone: IST, day:'2-digit', month:'short'
+});
+
+function toIST(utcStr)       { const d=new Date(utcStr); return istDateFmt.format(d)+' '+istFmt.format(d); }
+function toISTTime(utcStr)   { return istFmt.format(new Date(utcStr)); }
+function toISTShort(utcStr)  { const d=new Date(utcStr); return istChartFmt24.format(d); }
+function toISTDay(utcStr)    { return istChartFmtDay.format(new Date(utcStr)); }
+function fmt2(n)             { return (n == null || isNaN(n)) ? '—' : Number(n).toFixed(2); }
+
+// IST clock
+function tickClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent      = istFmt.format(now);
+  document.getElementById('clock-date').textContent = istDateFmt.format(now);
+}
+setInterval(tickClock, 1000);
+tickClock();
+
+// ═══════════════════════════════════════════════════════════════════
+// SUPABASE CLIENT
+// ═══════════════════════════════════════════════════════════════════
+const { createClient } = supabase;
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON, {
+  realtime: { eventsPerSecond: 10 }
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════════════════
+let readings       = [];       // current window of readings
+let currentRange   = '24h';
+let liveMode       = false;
+let liveModeActual = false;    // what Supabase says
+let lastId         = null;     // dedup: last applied row id
+let pollTimer      = null;
+let realtimeOK     = false;
+
+// Chart instances
+let chartTemp, chartPres, chartForecast;
+
+// ═══════════════════════════════════════════════════════════════════
+// RANGE → since ISO
+// ═══════════════════════════════════════════════════════════════════
+function rangeToISO(range) {
+  const now = new Date();
+  const map = { '24h': 24*60*60*1000, '7d': 7*24*60*60*1000,
+                '1m': 30*24*60*60*1000, '3m': 90*24*60*60*1000, '6m': 180*24*60*60*1000 };
+  return new Date(now.getTime() - (map[range]||map['24h'])).toISOString();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// FETCH READINGS
+// ═══════════════════════════════════════════════════════════════════
+async function fetchReadings(range) {
+  const since = rangeToISO(range);
+  const limit  = range === '24h' ? 500 : range === '7d' ? 1000 : 2000;
+
+  const { data, error } = await sb
+    .from('sensor_readings')
+    .select('id, recorded_at, temp_bmp, pressure, humidity, device_id')
+    .eq('device_id', DEVICE_ID)
+    .gte('recorded_at', since)
+    .order('recorded_at', { ascending: true })
+    .limit(limit);
+
+  if (error) { console.error('[fetch]', error); return; }
+
+  readings = data || [];
+  if (readings.length > 0) {
+    const latest = readings[readings.length - 1];
+    if (latest.id !== lastId) {
+      lastId = latest.id;
+      updateGauges(latest);
+    }
+  }
+  updateCharts();
+  updateStats();
+  updateTable();
+  updatePredictions();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// APPLY SINGLE NEW READING (from realtime or poll)
+// ═══════════════════════════════════════════════════════════════════
+function applyReading(row) {
+  if (row.id === lastId) return;   // deduplicate
+  lastId = row.id;
+
+  // Append to readings array and trim old
+  readings.push(row);
+  const since = new Date(rangeToISO(currentRange));
+  readings = readings.filter(r => new Date(r.recorded_at) >= since);
+
+  updateGauges(row);
+  updateCharts();
+  updateStats();
+  updateTable();
+  updatePredictions();
+
+  // Update "last seen"
+  const el = document.getElementById('last-seen');
+  el.textContent = 'Last: '+toISTTime(row.recorded_at);
+  document.getElementById('last-seen-wrap').style.display = '';
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// GAUGES
+// ═══════════════════════════════════════════════════════════════════
+function updateGauges(r) {
+  const temp = r.temp_bmp;
+  const pres = r.pressure;
+
+  // Temperature (0–50°C mapped to arc)
+  const tempPct = Math.max(0, Math.min(1, (temp - 0) / 50));
+  document.getElementById('val-temp').innerHTML = fmt2(temp)+'<span class="card-unit">°C</span>';
+  setArc('arc-temp', tempPct);
+
+  // Comfort sub-label
+  let comfort = 'cool';
+  if (temp >= 38) comfort = 'very hot 🥵';
+  else if (temp >= 33) comfort = 'hot';
+  else if (temp >= 28) comfort = 'warm';
+  else if (temp >= 22) comfort = 'pleasant';
+  document.getElementById('sub-temp').textContent = comfort;
+
+  // Pressure (950–1050 range)
+  const presPct = Math.max(0, Math.min(1, (pres - 950) / 100));
+  document.getElementById('val-pres').innerHTML = fmt2(pres)+'<span class="card-unit">hPa</span>';
+  setArc('arc-pres', presPct);
+  document.getElementById('sub-pres').textContent = pres > 1013 ? 'high pressure' : pres < 1000 ? 'low pressure' : 'normal';
+
+  document.getElementById('sub-device').textContent = 'Last read: '+toIST(r.recorded_at);
+}
+
+function setArc(id, pct) {
+  // Semicircular arc: dasharray=172, offset=172 means empty
+  const offset = 172 - (172 * pct);
+  document.getElementById(id).style.strokeDashoffset = offset;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// CHARTS
+// ═══════════════════════════════════════════════════════════════════
+function chartXLabel(utcStr) {
+  return currentRange === '24h' ? toISTShort(utcStr) : toISTDay(utcStr);
+}
+
+const chartDefaults = {
+  responsive: true, maintainAspectRatio: false,
+  plugins: { legend: { display: false }, tooltip: {
+    backgroundColor:'#1a1e28', borderColor:'#252a38', borderWidth:1,
+    titleColor:'#5a6278', bodyColor:'#e8ecf4',
+    titleFont:{ family:"'Space Mono',monospace", size:10 },
+    bodyFont:{ family:"'Space Mono',monospace", size:11 },
+  }},
+  scales: {
+    x: { grid:{ color:'rgba(255,255,255,.04)' }, ticks:{ color:'#5a6278', font:{ family:"'Space Mono',monospace", size:9 }, maxTicksLimit:8 }},
+    y: { grid:{ color:'rgba(255,255,255,.04)' }, ticks:{ color:'#5a6278', font:{ family:"'Space Mono',monospace", size:9 }}}
+  },
+  elements:{ point:{ radius:0, hoverRadius:4 }, line:{ tension:.35 }}
+};
+
+function initCharts() {
+  chartTemp = new Chart(document.getElementById('chart-temp'), {
+    type:'line', data:{ labels:[], datasets:[{
+      data:[], borderColor:'#4fffb0', backgroundColor:'rgba(79,255,176,.06)',
+      fill:true, borderWidth:1.5
+    }]}, options: JSON.parse(JSON.stringify(chartDefaults))
+  });
+
+  chartPres = new Chart(document.getElementById('chart-pres'), {
+    type:'line', data:{ labels:[], datasets:[{
+      data:[], borderColor:'#4fa8ff', backgroundColor:'rgba(79,168,255,.06)',
+      fill:true, borderWidth:1.5
+    }]}, options: JSON.parse(JSON.stringify(chartDefaults))
+  });
+
+  chartForecast = new Chart(document.getElementById('chart-forecast'), {
+    type:'line', data:{ labels:[], datasets:[
+      { label:'Forecast', data:[], borderColor:'#4fffb0', borderWidth:1.5, borderDash:[4,3], fill:false, pointRadius:0 },
+      { label:'Upper',    data:[], borderColor:'rgba(79,255,176,.2)', borderWidth:0, fill:'+1', pointRadius:0 },
+      { label:'Lower',    data:[], borderColor:'rgba(79,255,176,.2)', borderWidth:0, fill:false, pointRadius:0 },
+    ]}, options: {
+      ...JSON.parse(JSON.stringify(chartDefaults)),
+      plugins:{ legend:{display:false}, tooltip:{ ...chartDefaults.plugins.tooltip }}
+    }
+  });
+}
+
+function updateCharts() {
+  if (!chartTemp) return;
+  const labels = readings.map(r => chartXLabel(r.recorded_at));
+  const temps   = readings.map(r => r.temp_bmp);
+  const pres    = readings.map(r => r.pressure);
+
+  chartTemp.data.labels   = labels;
+  chartTemp.data.datasets[0].data = temps;
+  chartTemp.update('none');
+
+  chartPres.data.labels   = labels;
+  chartPres.data.datasets[0].data = pres;
+  chartPres.update('none');
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// STATS
+// ═══════════════════════════════════════════════════════════════════
+function updateStats() {
+  const temps = readings.map(r=>r.temp_bmp).filter(v=>v!=null);
+  const press = readings.map(r=>r.pressure).filter(v=>v!=null);
+
+  const avg = arr => arr.length ? arr.reduce((a,b)=>a+b,0)/arr.length : null;
+
+  document.getElementById('stat-avg-temp').textContent = temps.length ? fmt2(avg(temps))+'°C' : '—';
+  document.getElementById('stat-min-temp').textContent = temps.length ? fmt2(Math.min(...temps))+'°C' : '—';
+  document.getElementById('stat-max-temp').textContent = temps.length ? fmt2(Math.max(...temps))+'°C' : '—';
+  document.getElementById('stat-avg-pres').textContent = press.length ? fmt2(avg(press))+' hPa' : '—';
+  document.getElementById('stat-min-pres').textContent = press.length ? fmt2(Math.min(...press))+' hPa' : '—';
+  document.getElementById('stat-max-pres').textContent = press.length ? fmt2(Math.max(...press))+' hPa' : '—';
+
+  const rangeLabels = {'24h':'Last 24h','7d':'Last 7 days','1m':'Last month','3m':'Last 3 months','6m':'Last 6 months'};
+  document.getElementById('stats-range-label').textContent = rangeLabels[currentRange]||currentRange;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// READING LOG TABLE
+// ═══════════════════════════════════════════════════════════════════
+function updateTable() {
+  const tbody = document.getElementById('table-body');
+  const shown = readings.slice().reverse().slice(0, 200);
+
+  if (shown.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" style="padding:20px 18px;color:var(--muted);font-family:var(--mono);font-size:.78rem;">No readings in range</td></tr>';
+    document.getElementById('table-count').textContent = '0 readings';
+    return;
+  }
+
+  tbody.innerHTML = shown.map(r => `
+    <tr>
+      <td>${toIST(r.recorded_at)}</td>
+      <td class="td-temp">${fmt2(r.temp_bmp)}</td>
+      <td class="td-pres">${fmt2(r.pressure)}</td>
+      <td class="${r.humidity==null?'td-null':''}">${r.humidity!=null ? fmt2(r.humidity) : 'N/A'}</td>
+    </tr>
+  `).join('');
+
+  document.getElementById('table-count').textContent = `${readings.length} readings in range`;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// CSV EXPORT
+// ═══════════════════════════════════════════════════════════════════
+function exportCSV() {
+  if (!readings.length) return;
+  const header = 'recorded_at_utc,recorded_at_ist,temp_bmp,pressure,humidity,device_id\n';
+  const rows = readings.map(r =>
+    [r.recorded_at, toIST(r.recorded_at), r.temp_bmp??'', r.pressure??'', r.humidity??'', r.device_id].join(',')
+  ).join('\n');
+  const blob = new Blob([header+rows], {type:'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `weather_${currentRange}_${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// AI PREDICTIONS
+// Rain probability from pressure trend over last 3h
+// Comfort index from temperature
+// 24h diurnal forecast (harmonic regression)
+// ═══════════════════════════════════════════════════════════════════
+function updatePredictions() {
+  if (readings.length < 2) return;
+
+  // ── Rain probability (pressure drop in last 3h) ──────────────────
+  const now3h = new Date(Date.now() - 3*60*60*1000);
+  const recent = readings.filter(r => new Date(r.recorded_at) >= now3h);
+  let rainPct = 10, rainLabel = 'Clear expected';
+
+  if (recent.length >= 2) {
+    const oldest = recent[0].pressure;
+    const newest = recent[recent.length-1].pressure;
+    const drop   = oldest - newest;  // positive = falling
+
+    if      (drop >= 3.0) { rainPct = 85; rainLabel = 'Thunderstorm likely ⛈️'; }
+    else if (drop >= 1.5) { rainPct = 60; rainLabel = 'Rain likely 🌧️'; }
+    else if (drop >= 0.5) { rainPct = 30; rainLabel = 'Possible drizzle 🌦️'; }
+    else if (drop <= -0.5){ rainPct = 5;  rainLabel = 'Dry likely ☀️'; }
+    else                  { rainPct = 10; rainLabel = 'Clear expected ⛅'; }
+  }
+
+  document.getElementById('pred-rain-pct').textContent  = rainPct + '%';
+  document.getElementById('pred-rain-label').textContent = rainLabel;
+  document.getElementById('rain-fill').style.width       = rainPct + '%';
+
+  // ── Comfort index ─────────────────────────────────────────────────
+  const latest = readings[readings.length-1];
+  const t = latest.temp_bmp;
+  let comfort = 50, comfortLabel = '—';
+  if      (t < 18)  { comfort = 30;  comfortLabel = 'Cool 🧣'; }
+  else if (t < 24)  { comfort = 80;  comfortLabel = 'Pleasant 😊'; }
+  else if (t < 30)  { comfort = 65;  comfortLabel = 'Warm 🌤️'; }
+  else if (t < 35)  { comfort = 40;  comfortLabel = 'Hot 🌡️'; }
+  else              { comfort = 15;  comfortLabel = 'Very Hot 🥵'; }
+
+  document.getElementById('pred-comfort').textContent       = comfort + '/100';
+  document.getElementById('pred-comfort-label').textContent = comfortLabel;
+
+  // ── 24h diurnal forecast (needs 7+ days) ─────────────────────────
+  const minForDiurnal = 7 * 24 * 6; // ~7d at 10-min intervals
+  if (readings.length < 48) {
+    document.getElementById('pred-model').textContent = 'Need more data for forecast';
+    return;
+  }
+
+  document.getElementById('pred-model').textContent =
+    readings.length >= minForDiurnal ? 'Diurnal harmonic regression' : 'Simple moving average forecast';
+
+  // Fit sin/cos model: T(h) = A + B*sin(2πh/24) + C*cos(2πh/24)
+  // Use recent 7 days of data
+  const modelData = readings.slice(-Math.min(readings.length, minForDiurnal));
+
+  // Get hour-of-day in IST for each reading
+  const hFmt = new Intl.DateTimeFormat('en-IN', { timeZone:IST, hour:'numeric', hour12:false });
+  const pts = modelData.map(r => ({
+    h: parseInt(hFmt.format(new Date(r.recorded_at))) || 0,
+    t: r.temp_bmp
+  }));
+
+  // Normal equations for A + B*sin + C*cos
+  let SA=0, SB=0, SC=0, SAA=0, SBB=0, SCC=0, SAB=0, SAC=0, SBC=0, SAt=0, SBt=0, SCt=0;
+  const n = pts.length;
+  for (const {h,t} of pts) {
+    const angle = 2*Math.PI*h/24;
+    const a=1, b=Math.sin(angle), c=Math.cos(angle);
+    SA+=a; SB+=b; SC+=c;
+    SAA+=a*a; SBB+=b*b; SCC+=c*c;
+    SAB+=a*b; SAC+=a*c; SBC+=b*c;
+    SAt+=a*t; SBt+=b*t; SCt+=c*t;
+  }
+
+  // Simple least-squares via matrix solve (Cramer's rule 3x3)
+  function det3(m) {
+    return m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])
+          -m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])
+          +m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);
+  }
+  const M = [[SAA,SAB,SAC],[SAB,SBB,SBC],[SAC,SBC,SCC]];
+  const d = det3(M);
+
+  let A=0, B=0, C=0;
+  if (Math.abs(d) > 1e-10) {
+    A = det3([[SAt,SAB,SAC],[SBt,SBB,SBC],[SCt,SBC,SCC]]) / d;
+    B = det3([[SAA,SAt,SAC],[SAB,SBt,SBC],[SAC,SCt,SCC]]) / d;
+    C = det3([[SAA,SAB,SAt],[SAB,SBB,SBt],[SAC,SBC,SCt]]) / d;
+  }
+
+  // Uncertainty: stddev of residuals
+  const residuals = pts.map(({h,t}) => {
+    const angle = 2*Math.PI*h/24;
+    return t - (A + B*Math.sin(angle) + C*Math.cos(angle));
+  });
+  const stddev = Math.sqrt(residuals.reduce((s,r)=>s+r*r,0)/residuals.length);
+
+  // Generate 24h forecast from now
+  const forecastLabels = [], forecastData = [], upperData = [], lowerData = [];
+  const nowIST = new Date();
+  for (let i = 0; i <= 24; i++) {
+    const target = new Date(nowIST.getTime() + i*60*60*1000);
+    const h = parseInt(hFmt.format(target)) || 0;
+    const angle = 2*Math.PI*h/24;
+    const pred = A + B*Math.sin(angle) + C*Math.cos(angle);
+    forecastLabels.push(toISTShort(target.toISOString()));
+    forecastData.push(+pred.toFixed(2));
+    upperData.push(+(pred + stddev).toFixed(2));
+    lowerData.push(+(pred - stddev).toFixed(2));
+  }
+
+  if (chartForecast) {
+    chartForecast.data.labels = forecastLabels;
+    chartForecast.data.datasets[0].data = forecastData;
+    chartForecast.data.datasets[1].data = upperData;
+    chartForecast.data.datasets[2].data = lowerData;
+    chartForecast.update('none');
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// RANGE SELECTOR
+// ═══════════════════════════════════════════════════════════════════
+function setRange(range, btn) {
+  currentRange = range;
+  document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  fetchReadings(range);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// REALTIME WEBSOCKET
+// ═══════════════════════════════════════════════════════════════════
+function setWsStatus(state) {
+  const dot = document.getElementById('ws-dot');
+  const lbl = document.getElementById('ws-label');
+  dot.className = 'dot';
+  if      (state === 'connected')    { dot.classList.add('green','pulse'); lbl.textContent = 'Realtime'; realtimeOK = true; }
+  else if (state === 'reconnecting') { dot.classList.add('amber');         lbl.textContent = 'Reconnecting'; realtimeOK = false; }
+  else                               { dot.classList.add('red');           lbl.textContent = 'WS offline'; realtimeOK = false; }
+}
+
+function initRealtime() {
+  const channel = sb.channel('sensor_readings_live')
+    .on('postgres_changes', {
+      event: 'INSERT', schema: 'public', table: 'sensor_readings',
+      filter: `device_id=eq.${DEVICE_ID}`
+    }, payload => {
+      applyReading(payload.new);
+    })
+    .subscribe(status => {
+      if      (status === 'SUBSCRIBED') setWsStatus('connected');
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setWsStatus('error');
+      else setWsStatus('reconnecting');
+    });
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// POLLING FALLBACK
+// Runs always as safety net; deduplication via lastId
+// ═══════════════════════════════════════════════════════════════════
+function setPollStatus(active) {
+  const dot = document.getElementById('poll-dot');
+  const lbl = document.getElementById('poll-label');
+  dot.className = 'dot';
+  if (active) { dot.classList.add('green'); lbl.textContent = 'Poll OK'; }
+  else        { dot.classList.add('red');   lbl.textContent = 'Poll err'; }
+}
+
+async function pollLatest() {
+  const { data, error } = await sb
+    .from('sensor_readings')
+    .select('id, recorded_at, temp_bmp, pressure, humidity, device_id')
+    .eq('device_id', DEVICE_ID)
+    .order('recorded_at', { ascending: false })
+    .limit(1)
+    .single();
+
+  if (error) { setPollStatus(false); return; }
+  setPollStatus(true);
+  if (data) applyReading(data);
+}
+
+function startPolling() {
+  clearInterval(pollTimer);
+  const interval = liveMode ? 10000 : 60000;
+  pollTimer = setInterval(pollLatest, interval);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// LIVE MODE TOGGLE
+// ═══════════════════════════════════════════════════════════════════
+async function toggleLive() {
+  const newMode = !liveMode;
+  const btn = document.getElementById('live-btn');
+  btn.disabled = true;
+  btn.textContent = 'Updating…';
+
+  try {
+    const res = await fetch('/api/live-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ live: newMode, device_id: DEVICE_ID })
+    });
+
+    if (res.ok) {
+      liveMode = newMode;
+      btn.classList.toggle('active', liveMode);
+      btn.textContent = liveMode ? 'Live ON' : 'Live Mode';
+      startPolling();
+
+      if (liveMode) {
+        // In live mode, widen range to 24h and keep polling fast
+        setRange('24h', document.querySelector('[data-range="24h"]'));
+      }
+    } else {
+      throw new Error('API error');
+    }
+  } catch(e) {
+    console.error('[live-mode]', e);
+    // Fallback: just toggle locally (polling will pick up data anyway)
+    liveMode = newMode;
+    btn.classList.toggle('active', liveMode);
+    btn.textContent = liveMode ? 'Live ON' : 'Live Mode';
+    startPolling();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════════════════
+(async function init() {
+  initCharts();
+  await fetchReadings('24h');
+  initRealtime();
+  startPolling();
+  pollLatest();  // immediate first poll
+})();
+</script>
+</body>
+</html>
